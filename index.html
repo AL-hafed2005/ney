@@ -646,17 +646,14 @@
             } else {
                 state.data = JSON.parse(JSON.stringify(DEFAULT_DATA));
             }
-            hydrateDefaultMixedPlans();
-            normalizeCollegeName(state.data);
-            saveState();
-        }
-
-        function normalizeCollegeName(data) {
-            if (!data.departmentName || data.departmentName === "قسم علوم الحاسوب - كلية العلوم") {
-                data.departmentName = "كلية علوم الحاسوب وتكنولوجيا المعلومات";
-                return true;
+            if (state.data.departmentName === "قسم علوم الحاسوب - كلية العلوم") {
+                state.data.departmentName = DEFAULT_DATA.departmentName;
             }
-            return false;
+            state.data.students.forEach(student => {
+                if (!student.department) student.department = "computer_science";
+            });
+            hydrateDefaultMixedPlans();
+            saveState();
         }
 
         function saveState() {
@@ -864,6 +861,14 @@
             return map[stage] || stage;
         }
 
+        function getDepartmentLabel(department) {
+            return ({
+                computer_science: "علوم الحاسوب",
+                software: "البرمجيات",
+                cybersecurity: "الأمن السيبراني"
+            })[department] || "علوم الحاسوب";
+        }
+
         function getStageBadgeColor(stage) {
             const map = {
                 "1": "bg-emerald-100 text-emerald-800 border-emerald-300",
@@ -1016,6 +1021,7 @@
                 { id: "announcements", label: "التبليغات والإعلانات الرسمية", icon: "fa-bullhorn" },
                 { id: "objections", label: "تقديم اعتراض أكاديمي", icon: "fa-file-circle-question" },
                 { id: "student_requests", label: "براءة الذمة والتأييد", icon: "fa-file-signature" },
+                { id: "mixed_halls", label: "خرائط القاعات الامتحانية", icon: "fa-chair" },
                 { id: "rooms", label: "دليل القاعات والمختبرات", icon: "fa-building" }
             ]
         };
@@ -1896,7 +1902,7 @@
                                                     </span>
                                                 </td>
                                                 <td class="p-3.5 text-slate-700">
-                                                    <span class="font-bold block">${getRoomName(log.roomId)}</span>
+                                                    <span class="font-bold block">${escapeHtml(log.roomName || getRoomName(log.roomId))}</span>
                                                     <span class="text-[11px] text-slate-400">${log.sessionTitle}</span>
                                                 </td>
                                                 <td class="p-3.5 text-center font-mono text-[11px] text-emerald-700 font-bold">${log.timestamp}</td>
@@ -2193,7 +2199,7 @@
 
         function saveNewAnnouncement(e) {
             e.preventDefault();
-            const authorLabel = state.role === "head" ? "رئيس القسم" : "مقرر القسم";
+            const authorLabel = state.role === "head" ? "رئيس قسم علوم الحاسوب" : "مقرر قسم علوم الحاسوب";
             state.data.announcements.unshift({
                 id: "ann_" + Date.now(),
                 title: document.getElementById("ann-title").value.trim(),
@@ -2220,7 +2226,7 @@
             document.getElementById("page-title").textContent = isStudent ? "بوابة الاعتراضات والشكاوى الأكاديمية" : "إدارة ومتابعة اعتراضات الطلبة";
 
             const list = isStudent 
-                ? (state.data.objections || []).filter(o => o.studentId === activeStudent?.id)
+                ? state.data.objections.filter(o => o.studentId === activeStudent.id)
                 : state.data.objections;
 
             return `
@@ -2264,7 +2270,7 @@
                                         <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">${obj.type}</span>
                                         <span class="text-xs font-bold text-indigo-700">المادة: ${obj.subject}</span>
                                     </div>
-                                    <span class="text-xs text-slate-400">تاريخ التقديم: ${formatAppDate(obj.createdAt)}</span>
+                                    <span class="text-xs text-slate-400">تاريخ التقديم: ${obj.createdAt}</span>
                                 </div>
 
                                 <div class="mt-3">
@@ -2325,30 +2331,23 @@
             `);
         }
 
-        async function saveNewObjection(e) {
+        function saveNewObjection(e) {
             e.preventDefault();
             const st = getActiveStudent();
-            const objection = {
+            state.data.objections.unshift({
+                id: "obj_" + Date.now(),
                 studentId: st.id,
                 type: document.getElementById("obj-type").value,
                 subject: document.getElementById("obj-subject").value.trim(),
                 details: document.getElementById("obj-details").value.trim(),
                 status: "pending",
                 adminReply: "",
-            };
-            try {
-                if (window.FB?.isLive()) {
-                    await FB.createObjection(objection);
-                } else {
-                    state.data.objections.unshift({ id: "obj_" + Date.now(), ...objection, createdAt: new Date().toISOString() });
-                    saveState();
-                }
-                closeModal();
-                showToast("تم إرسال اعتراضك إلى رئاسة القسم بنجاح", "success");
-                renderApp();
-            } catch (error) {
-                showToast("تعذر إرسال الاعتراض: " + (error.message || error), "warning");
-            }
+                createdAt: new Date().toISOString().slice(0, 10)
+            });
+            saveState();
+            closeModal();
+            showToast("تم إرسال اعتراضك إلى رئاسة القسم بنجاح", "success");
+            renderApp();
         }
 
         function openResolveObjectionModal(objId) {
@@ -2376,26 +2375,16 @@
             `);
         }
 
-        async function saveObjectionResolution(e, objId) {
+        function saveObjectionResolution(e, objId) {
             e.preventDefault();
             const obj = state.data.objections.find(o => o.id === objId);
             if (obj) {
-                const status = document.getElementById("res-status").value;
-                const adminReply = document.getElementById("res-reply").value.trim();
-                try {
-                    if (window.FB?.isLive() && obj.collectionManaged) {
-                        await FB.resolveObjection(objId, status, adminReply);
-                    } else {
-                        obj.status = status;
-                        obj.adminReply = adminReply;
-                        saveState();
-                    }
-                    closeModal();
-                    showToast("تم حفظ قرار الاعتراض وإرساله للطالب", "success");
-                    renderApp();
-                } catch (error) {
-                    showToast("تعذر حفظ قرار الاعتراض: " + (error.message || error), "warning");
-                }
+                obj.status = document.getElementById("res-status").value;
+                obj.adminReply = document.getElementById("res-reply").value.trim();
+                saveState();
+                closeModal();
+                showToast("تم حفظ قرار الاعتراض وإرساله للطالب", "success");
+                renderApp();
             }
         }
 
@@ -2410,7 +2399,7 @@
                     <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h3 class="font-extrabold text-slate-800">سجل الطلبة</h3>
-                            <p class="text-xs text-slate-500 mt-1">إدارة بيانات الطلبة وحساباتهم، وتصدير بطاقة الطالب للطباعة أو PDF.</p>
+                            <p class="text-xs text-slate-500 mt-1">إدارة الاسم والبريد والرمز والقسم والمرحلة، وطباعة بطاقة الطالب.</p>
                         </div>
                         <button onclick="openAddStudentModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
                             <i class="fa-solid fa-user-plus ml-1"></i> إضافة طالب وإنشاء حساب
@@ -2419,30 +2408,21 @@
                     <div class="overflow-x-auto">
                         <table class="w-full text-right border-collapse">
                             <thead><tr class="bg-slate-100 text-slate-700 text-xs">
-                                <th class="p-3">الاسم</th><th class="p-3">البريد الإلكتروني</th><th class="p-3">الرمز الجامعي</th>
-                                <th class="p-3">القسم</th><th class="p-3">المرحلة</th><th class="p-3">الشعبة</th><th class="p-3">الإجراءات</th>
+                                <th class="p-3">الاسم</th><th class="p-3">البريد الإلكتروني</th><th class="p-3">الرمز الجامعي</th><th class="p-3">القسم</th><th class="p-3">المرحلة</th><th class="p-3">الشعبة</th><th class="p-3 no-print">الإجراءات</th>
                             </tr></thead>
                             <tbody class="divide-y divide-slate-200 text-sm">
                                 ${state.data.students.length ? state.data.students.map(student => `
                                     <tr>
                                         <td class="p-3 font-bold">${escapeHtml(student.name)}</td>
-                                        <td class="p-3 text-xs" dir="ltr">${escapeHtml(student.email || "—")}</td>
+                                        <td class="p-3 text-xs" dir="ltr">${escapeHtml(student.email || "غير مسجل")}</td>
                                         <td class="p-3 font-mono" dir="ltr">${escapeHtml(student.barcode)}</td>
-                                        <td class="p-3">${escapeHtml(student.department || "علوم الحاسوب")}</td>
+                                        <td class="p-3">${escapeHtml(getDepartmentLabel(student.department))}</td>
                                         <td class="p-3">${escapeHtml(getStageLabel(student.stage))}</td>
                                         <td class="p-3">${escapeHtml(student.group)}</td>
-                                        <td class="p-3">
-                                            <div class="flex items-center gap-2 whitespace-nowrap">
-                                                <button onclick="printStudentCard('${escapeHtml(student.id)}')" class="text-indigo-600 hover:text-indigo-800 text-xs font-bold" title="تصدير بطاقة الطالب">
-                                                    <i class="fa-solid fa-id-card ml-1"></i> البطاقة
-                                                </button>
-                                                <button onclick="openEditStudentModal('${escapeHtml(student.id)}')" class="text-sky-700 hover:text-sky-900 text-xs font-bold" title="تعديل بيانات الطالب">
-                                                    <i class="fa-solid fa-pen ml-1"></i> تعديل
-                                                </button>
-                                                <button onclick="confirmDeleteStudent('${escapeHtml(student.id)}')" class="text-rose-600 hover:text-rose-800 text-xs font-bold" title="حذف الطالب">
-                                                    <i class="fa-solid fa-trash ml-1"></i> حذف
-                                                </button>
-                                            </div>
+                                        <td class="p-3 no-print whitespace-nowrap">
+                                            <button onclick="openEditStudentModal('${escapeHtml(student.id)}')" class="text-indigo-600 hover:text-indigo-800 ml-2" title="تعديل بيانات الطالب"><i class="fa-solid fa-pen"></i> تعديل</button>
+                                            <button onclick="printStudentCard('${escapeHtml(student.id)}')" class="text-emerald-700 hover:text-emerald-900 ml-2" title="طباعة بطاقة الطالب"><i class="fa-solid fa-id-card"></i> البطاقة</button>
+                                            <button onclick="confirmDeleteStudent('${escapeHtml(student.id)}')" class="text-rose-600 hover:text-rose-800" title="حذف الطالب"><i class="fa-solid fa-trash"></i> حذف</button>
                                         </td>
                                     </tr>
                                 `).join("") : '<tr><td colspan="7" class="p-8 text-center text-slate-500">لا توجد سجلات طلبة. أضف طالباً لإنشاء حسابه.</td></tr>'}
@@ -2462,11 +2442,12 @@
                     <label class="block text-xs font-bold text-slate-700">البريد الإلكتروني للحساب *
                         <input id="new-student-email" required type="email" dir="ltr" autocomplete="off" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
                     </label>
+                    <label class="block text-xs font-bold text-slate-700">كلمة المرور (تظهر أثناء الإدخال) *
+                        <input id="new-student-password" required type="text" minlength="8" maxlength="128" dir="ltr" autocomplete="off" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono">
+                    </label>
                     <label class="block text-xs font-bold text-slate-700">القسم
                         <select id="new-student-department" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white">
-                            <option value="علوم الحاسوب">علوم الحاسوب</option>
-                            <option value="البرمجيات">البرمجيات</option>
-                            <option value="الأمن السيبراني">الأمن السيبراني</option>
+                            <option value="computer_science">علوم الحاسوب</option><option value="software">البرمجيات</option><option value="cybersecurity">الأمن السيبراني</option>
                         </select>
                     </label>
                     <div class="grid grid-cols-2 gap-3">
@@ -2481,7 +2462,7 @@
                             </select>
                         </label>
                     </div>
-                    <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">سينشئ النظام كلمة مرور مؤقتة ويعرضها مرة واحدة بعد نجاح إنشاء الحساب. سلّمها للطالب ليغيّرها بعد الدخول.</p>
+                    <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">أدخل 8 أحرف على الأقل، مع حرف ورقم. لن تُحفظ في سجل الطالب، وستظهر لك مرة واحدة بعد إنشاء الحساب.</p>
                     <div class="flex justify-end gap-3">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">إلغاء</button>
                         <button id="create-student-submit" type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">إنشاء الحساب</button>
@@ -2491,14 +2472,10 @@
         }
 
         function openEditStudentModal(studentId) {
-            const student = state.data.students.find(item => item.id === studentId);
-            if (!student) {
-                showToast("تعذر العثور على سجل الطالب", "warning");
-                return;
-            }
-            const departments = ["علوم الحاسوب", "البرمجيات", "الأمن السيبراني"];
+            const student = getStudentById(studentId);
+            if (!student || state.role !== "head") return;
             openModal("تعديل بيانات الطالب", `
-                <form onsubmit="saveStudentEdits(event, '${escapeHtml(student.id)}')" class="space-y-4">
+                <form onsubmit="saveStudentChanges(event, '${escapeHtml(student.id)}')" class="space-y-4">
                     <label class="block text-xs font-bold text-slate-700">الاسم الكامل *
                         <input id="edit-student-name" required value="${escapeHtml(student.name)}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
                     </label>
@@ -2506,25 +2483,28 @@
                         <input id="edit-student-email" required type="email" dir="ltr" value="${escapeHtml(student.email || "")}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
                     </label>
                     <label class="block text-xs font-bold text-slate-700">الرمز الجامعي *
-                        <input id="edit-student-barcode" required dir="ltr" value="${escapeHtml(student.barcode || "")}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono">
+                        <input id="edit-student-barcode" required dir="ltr" value="${escapeHtml(student.barcode)}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono">
                     </label>
                     <label class="block text-xs font-bold text-slate-700">القسم
                         <select id="edit-student-department" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white">
-                            ${departments.map(department => `<option value="${department}" ${(student.department || departments[0]) === department ? "selected" : ""}>${department}</option>`).join("")}
+                            <option value="computer_science" ${student.department === "computer_science" || !student.department ? "selected" : ""}>علوم الحاسوب</option>
+                            <option value="software" ${student.department === "software" ? "selected" : ""}>البرمجيات</option>
+                            <option value="cybersecurity" ${student.department === "cybersecurity" ? "selected" : ""}>الأمن السيبراني</option>
                         </select>
                     </label>
                     <div class="grid grid-cols-2 gap-3">
                         <label class="block text-xs font-bold text-slate-700">المرحلة
                             <select id="edit-student-stage" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white">
-                                ${["1", "2", "3", "4"].map(stage => `<option value="${stage}" ${String(student.stage) === stage ? "selected" : ""}>${getStageLabel(stage)}</option>`).join("")}
+                                ${["1", "2", "3", "4"].map(stage => `<option value="${stage}" ${student.stage === stage ? "selected" : ""}>${getStageLabel(stage)}</option>`).join("")}
                             </select>
                         </label>
                         <label class="block text-xs font-bold text-slate-700">الشعبة
                             <select id="edit-student-group" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white">
-                                ${["A", "B"].map(group => `<option value="${group}" ${String(student.group) === group ? "selected" : ""}>${group}</option>`).join("")}
+                                <option value="A" ${student.group === "A" ? "selected" : ""}>A</option><option value="B" ${student.group === "B" ? "selected" : ""}>B</option>
                             </select>
                         </label>
                     </div>
+                    <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">تحديث البريد هنا يحدّث سجل الطالب وبياناته الإدارية؛ تغيير بريد تسجيل الدخول في Firebase يتطلب إجراءً منفصلاً موثّقاً.</p>
                     <div class="flex justify-end gap-3">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">إلغاء</button>
                         <button id="save-student-submit" type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">حفظ التعديلات</button>
@@ -2533,21 +2513,19 @@
             `);
         }
 
-        async function saveStudentEdits(event, studentId) {
+        async function saveStudentChanges(event, studentId) {
             event.preventDefault();
-            if (state.role !== "head") {
-                showToast("تعديل بيانات الطلبة متاح لرئيس القسم فقط", "warning");
-                return;
+            if (state.role !== "head") return showToast("تعديل بيانات الطلبة متاح لرئيس القسم فقط", "warning");
+            const student = getStudentById(studentId);
+            if (!student) return showToast("تعذر العثور على سجل الطالب", "warning");
+            const barcode = document.getElementById("edit-student-barcode").value.trim();
+            if (state.data.students.some(other => other.id !== studentId && other.barcode.toLowerCase() === barcode.toLowerCase())) {
+                return showToast("هذا الرمز الجامعي مستخدم لطالب آخر", "warning");
             }
-            const student = state.data.students.find(item => item.id === studentId);
-            if (!student) {
-                showToast("تعذر العثور على سجل الطالب", "warning");
-                return;
-            }
-            const updates = {
+            const updated = {
                 name: document.getElementById("edit-student-name").value.trim(),
                 email: document.getElementById("edit-student-email").value.trim(),
-                barcode: document.getElementById("edit-student-barcode").value.trim(),
+                barcode,
                 department: document.getElementById("edit-student-department").value,
                 stage: document.getElementById("edit-student-stage").value,
                 group: document.getElementById("edit-student-group").value
@@ -2555,86 +2533,74 @@
             const button = document.getElementById("save-student-submit");
             button.disabled = true;
             try {
-                if (student.accountUid && window.FB?.isLive()) {
-                    await FB.updateStudent({ studentId, ...updates });
-                }
-                Object.assign(student, updates);
+                if (window.FB && FB.updateStudentProfile) await FB.updateStudentProfile(student, updated);
+                Object.assign(student, updated);
                 saveState();
                 closeModal();
                 showToast("تم تحديث بيانات الطالب", "success");
                 renderApp();
             } catch (error) {
                 button.disabled = false;
-                showToast("تعذر تعديل بيانات الطالب: " + (error.message || error), "warning");
+                showToast("تعذر تحديث بيانات الطالب: " + (error.message || error), "warning");
             }
         }
 
         function confirmDeleteStudent(studentId) {
-            const student = state.data.students.find(item => item.id === studentId);
-            if (!student) {
-                showToast("تعذر العثور على سجل الطالب", "warning");
-                return;
-            }
+            if (state.role !== "head") return showToast("حذف سجلات الطلبة متاح لرئيس القسم فقط", "warning");
+            const student = getStudentById(studentId);
+            if (!student) return;
             openModal("تأكيد حذف الطالب", `
                 <div class="space-y-4 text-sm">
-                    <p>سيُحذف سجل <strong>${escapeHtml(student.name)}</strong> وبريده ورمزه، وتُزال صلاحية دخوله وحسابه من Firebase نهائيًا.</p>
-                    <p class="rounded-xl bg-rose-50 border border-rose-200 p-3 text-rose-800 text-xs">لا يمكن التراجع عن حذف الحساب. احذف بيانات الطالب فقط إذا كنت متأكدًا.</p>
+                    <p>هل تريد حذف سجل <strong>${escapeHtml(student.name)}</strong> (${escapeHtml(student.barcode)})؟ ستُحذف طلباته واعتراضاته وسجلات حضوره، وسيُزال من مخططات المقاعد.</p>
+                    <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">سيُحذف ملف صلاحيات الطالب من Firestore عند استخدام Firebase، لكن حذف مستخدم Firebase Authentication نهائياً يتطلب خدمة خادم.</p>
                     <div class="flex justify-end gap-3">
                         <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">إلغاء</button>
-                        <button onclick="deleteStudent('${escapeHtml(student.id)}')" class="px-5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">حذف الطالب نهائيًا</button>
+                        <button onclick="deleteStudentRecord('${escapeHtml(student.id)}')" class="px-5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">حذف الطالب</button>
                     </div>
                 </div>
             `);
         }
 
-        async function deleteStudent(studentId) {
-            if (state.role !== "head") {
-                showToast("حذف الطلبة متاح لرئيس القسم فقط", "warning");
-                return;
-            }
-            const student = state.data.students.find(item => item.id === studentId);
+        async function deleteStudentRecord(studentId) {
+            if (state.role !== "head") return showToast("حذف سجلات الطلبة متاح لرئيس القسم فقط", "warning");
+            const student = getStudentById(studentId);
             if (!student) return;
             try {
-                if (student.accountUid && window.FB?.isLive()) {
-                    await FB.deleteStudent(studentId);
-                }
+                if (window.FB && FB.removeStudentProfile) await FB.removeStudentProfile(student);
                 state.data.students = state.data.students.filter(item => item.id !== studentId);
-                state.data.attendanceLogs = state.data.attendanceLogs.filter(item => item.studentId !== studentId);
-                state.data.objections = state.data.objections.filter(item => item.studentId !== studentId);
-                state.data.studentRequests = state.data.studentRequests.filter(item => item.studentId !== studentId);
-                state.data.mixedHallPlans = state.data.mixedHallPlans.map(plan => ({
-                    ...plan,
-                    seats: (plan.seats || []).filter(seat => seat.studentId !== studentId)
-                }));
-                if (state.activeStudentId === studentId) state.activeStudentId = null;
+                state.data.studentRequests = (state.data.studentRequests || []).filter(item => item.studentId !== studentId);
+                state.data.objections = (state.data.objections || []).filter(item => item.studentId !== studentId);
+                state.data.attendanceLogs = (state.data.attendanceLogs || []).filter(item => item.studentId !== studentId);
+                (state.data.mixedHallPlans || []).forEach(plan => {
+                    plan.seats = (plan.seats || []).map(seat => seat.studentId === studentId ? { ...seat, studentId: null } : seat);
+                });
+                if (state.activeStudentId === studentId) state.activeStudentId = state.data.students[0]?.id || null;
                 saveState();
                 closeModal();
-                showToast("تم حذف الطالب وبيانات حسابه", "success");
+                showToast("تم حذف سجل الطالب والبيانات المرتبطة به", "success");
                 renderApp();
             } catch (error) {
-                showToast("تعذر حذف الطالب: " + (error.message || error), "warning");
+                showToast("تعذر حذف سجل الطالب: " + (error.message || error), "warning");
             }
         }
 
         function printStudentCard(studentId) {
-            const student = state.data.students.find(item => item.id === studentId);
-            if (!student) {
-                showToast("تعذر العثور على سجل الطالب", "warning");
-                return;
-            }
+            const student = getStudentById(studentId);
+            if (!student) return showToast("تعذر العثور على سجل الطالب", "warning");
             const printArea = document.getElementById("print-area");
             printArea.innerHTML = `
-                <div style="font-family: 'Cairo', sans-serif; direction: rtl; max-width: 700px; margin: 40px auto; border: 2px solid #312e81; border-radius: 20px; padding: 28px; color: #0f172a;">
-                    <div style="text-align: center; border-bottom: 1px solid #cbd5e1; padding-bottom: 18px; margin-bottom: 22px;">
-                        <h2 style="margin: 0; color: #312e81; font-size: 22px;">كلية علوم الحاسوب وتكنولوجيا المعلومات</h2>
-                        <p style="margin: 6px 0 0; color: #64748b;">بطاقة بيانات الطالب</p>
-                    </div>
-                    <h3 style="text-align: center; font-size: 24px; margin: 16px 0 24px;">${escapeHtml(student.name)}</h3>
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; font-size: 15px;">
-                        <p style="margin: 0; padding: 12px; background: #f8fafc; border-radius: 10px;">البريد الإلكتروني: <b dir="ltr">${escapeHtml(student.email || "—")}</b></p>
-                        <p style="margin: 0; padding: 12px; background: #f8fafc; border-radius: 10px;">الرمز الجامعي: <b dir="ltr">${escapeHtml(student.barcode || "—")}</b></p>
-                        <p style="margin: 0; padding: 12px; background: #f8fafc; border-radius: 10px;">القسم: <b>${escapeHtml(student.department || "علوم الحاسوب")}</b></p>
-                        <p style="margin: 0; padding: 12px; background: #f8fafc; border-radius: 10px;">المرحلة: <b>${escapeHtml(getStageLabel(student.stage))}</b></p>
+                <div style="direction:rtl;font-family:Cairo,Tajawal,sans-serif;max-width:680px;margin:30px auto;border:2px solid #3730a3;border-radius:20px;padding:24px;color:#0f172a">
+                    <h2 style="margin:0;text-align:center;font-size:20px">${escapeHtml(state.data.departmentName || DEFAULT_DATA.departmentName)}</h2>
+                    <p style="text-align:center;margin:6px 0 20px;color:#475569">بطاقة الطالب</p>
+                    <div style="display:flex;align-items:center;gap:20px;border-top:1px solid #cbd5e1;border-bottom:1px solid #cbd5e1;padding:18px 0">
+                        <div style="flex:1;line-height:2">
+                            <p><strong>الاسم:</strong> ${escapeHtml(student.name)}</p>
+                            <p><strong>البريد الإلكتروني:</strong> <span dir="ltr">${escapeHtml(student.email || "غير مسجل")}</span></p>
+                            <p><strong>الرمز الجامعي:</strong> <span dir="ltr">${escapeHtml(student.barcode)}</span></p>
+                            <p><strong>القسم:</strong> ${escapeHtml(getDepartmentLabel(student.department))}</p>
+                            <p><strong>المرحلة / الشعبة:</strong> ${escapeHtml(getStageLabel(student.stage))} / ${escapeHtml(student.group)}</p>
+                        </div>
+                        <div style="width:190px">${generateBarcodeSVG(escapeHtml(student.barcode), 54)}</div>
                     </div>
                 </div>
             `;
@@ -2648,22 +2614,31 @@
             return Array.from(bytes, byte => alphabet[byte % alphabet.length]).join("") + "a1!";
         }
 
+        function isStrongStudentPassword(password) {
+            return password.length >= 8 && password.length <= 128 &&
+                /[A-Za-z]/.test(password) && /[0-9]/.test(password);
+        }
+
         async function createStudentAccount(event) {
             event.preventDefault();
             if (state.role !== "head" || !window.FB || !FB.addStudentAccount) {
                 showToast("إنشاء حسابات الطلبة يتطلب دخول رئيس القسم عبر Firebase", "warning");
                 return;
             }
+            const password = document.getElementById("new-student-password").value;
+            if (!isStrongStudentPassword(password)) {
+                showToast("كلمة المرور تحتاج 8 أحرف على الأقل، مع حرف ورقم", "warning");
+                return;
+            }
             const submit = document.getElementById("create-student-submit");
             submit.disabled = true;
             try {
-                const password = generateTemporaryPassword();
                 const student = await FB.addStudentAccount({
                     name: document.getElementById("new-student-name").value.trim(),
                     email: document.getElementById("new-student-email").value.trim(),
-                    department: document.getElementById("new-student-department").value,
                     stage: document.getElementById("new-student-stage").value,
                     group: document.getElementById("new-student-group").value,
+                    department: document.getElementById("new-student-department").value,
                     password
                 });
                 openModal("تم إنشاء حساب الطالب", `
@@ -2671,8 +2646,7 @@
                         <p>أُضيف <strong>${escapeHtml(student.name)}</strong> بنجاح. أعطه بيانات الدخول التالية:</p>
                         <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
                             <p>البريد: <b dir="ltr">${escapeHtml(student.email)}</b></p>
-                            <p>الرمز الجامعي: <b dir="ltr">${escapeHtml(student.barcode)}</b></p>
-                            <p>القسم: <b>${escapeHtml(student.department)}</b></p>
+                            <p>الرقم الجامعي: <b dir="ltr">${escapeHtml(student.barcode)}</b></p>
                             <p>كلمة المرور المؤقتة: <b class="font-mono select-all" dir="ltr">${escapeHtml(password)}</b></p>
                         </div>
                         <p class="text-xs text-amber-700">لن تُحفظ كلمة المرور في قاعدة البيانات. انسخها الآن وسلمها للطالب بشكل آمن.</p>
@@ -2718,7 +2692,7 @@
                                 </div>
                                 <span class="px-3 py-1 rounded-full text-xs font-bold ${complete ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}">${complete ? "مكتمل — تم التوقيع" : "قيد استكمال التواقيع"}</span>
                             </div>
-                            <p class="text-xs text-slate-500 mt-3">تاريخ الطلب: ${formatAppDate(request.createdAt)}</p>
+                            <p class="text-xs text-slate-500 mt-3">تاريخ الطلب: ${escapeHtml(new Date(request.createdAt).toLocaleString("ar-IQ"))}</p>
                             ${request.details ? `<p class="mt-3 p-3 rounded-xl bg-slate-50 text-sm">${escapeHtml(request.details)}</p>` : ""}
                             <div class="grid sm:grid-cols-2 gap-3 mt-4">
                                 ${["head", "coordinator"].map(role => {
@@ -2726,7 +2700,7 @@
                                     return `<div class="rounded-xl border p-3 ${signature ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-slate-50"}">
                                         <p class="text-xs font-bold">${roleNames[role]}</p>
                                         ${signature
-                                            ? `<p class="text-xs mt-1">وقّع: ${escapeHtml(signature.name)} — ${formatAppDate(signature.at)}</p>`
+                                            ? `<p class="text-xs mt-1">وقّع: ${escapeHtml(signature.name)} — ${escapeHtml(new Date(signature.at).toLocaleString("ar-IQ"))}</p>`
                                             : `<p class="text-xs text-slate-500 mt-1">بانتظار التوقيع</p>`}
                                         ${!isStudent && role === state.role && !signature ? `<button onclick="signStudentRequest('${escapeHtml(request.id)}')" class="mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">توقيع بصفتي ${roleNames[role]}</button>` : ""}
                                     </div>`;
@@ -2753,7 +2727,7 @@
             `);
         }
 
-        async function submitStudentRequest(event, type) {
+        function submitStudentRequest(event, type) {
             event.preventDefault();
             if (state.role !== "student") return;
             const student = getActiveStudent();
@@ -2766,44 +2740,27 @@
                 showToast("لديك طلب من هذا النوع ما زال قيد التوقيع", "warning");
                 return;
             }
-            const request = {
+            state.data.studentRequests.unshift({
+                id: "req_" + Date.now(),
                 studentId: student.id,
                 type,
                 details: document.getElementById("student-request-details").value.trim(),
-            };
-            try {
-                if (window.FB?.isLive()) {
-                    await FB.createStudentRequest(request);
-                } else {
-                    state.data.studentRequests.unshift({
-                        id: "req_" + Date.now(), ...request, signatures: {}, createdAt: new Date().toISOString()
-                    });
-                    saveState();
-                }
-                closeModal();
-                showToast("تم إرسال الطلب إلى رئيس القسم ومقرر القسم", "success");
-                renderApp();
-            } catch (error) {
-                showToast("تعذر إرسال الطلب: " + (error.message || error), "warning");
-            }
+                signatures: {},
+                createdAt: new Date().toISOString()
+            });
+            saveState();
+            closeModal();
+            showToast("تم إرسال الطلب إلى رئيس القسم ومقرر القسم", "success");
+            renderApp();
         }
 
-        async function signStudentRequest(requestId) {
+        function signStudentRequest(requestId) {
             if (!["head", "coordinator"].includes(state.role)) {
                 showToast("ليس لديك صلاحية توقيع هذا الطلب", "warning");
                 return;
             }
             const request = (state.data.studentRequests || []).find(item => item.id === requestId);
             if (!request) return showToast("الطلب غير موجود", "warning");
-            if (window.FB?.isLive() && request.collectionManaged) {
-                try {
-                    await FB.signStudentRequest(requestId);
-                    showToast("تم تسجيل توقيعك، وسيظهر بعد تأكيد الحفظ", "success");
-                } catch (error) {
-                    showToast("تعذر تسجيل التوقيع: " + (error.message || error), "warning");
-                }
-                return;
-            }
             request.signatures = request.signatures || {};
             if (request.signatures[state.role]) return showToast("سبق تسجيل توقيعك على هذا الطلب", "info");
             const identity = window.FB?.identity ? FB.identity() : null;
@@ -2824,16 +2781,18 @@
         // =========================================================================
         function renderStudentPortal() {
             const student = getActiveStudent();
-            if (!student) {
-                document.getElementById("page-title").textContent = "بوابة الطالب";
-                return '<div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500">جارٍ تحميل بياناتك الدراسية...</div>';
-            }
             const { stage, group } = student;
             document.getElementById("page-title").textContent = `بوابة الطالب - ${student.name}`;
 
             const myLectures = state.data.lectures.filter(l => l.stage === stage && l.group === group);
             // Find mixed exam halls where this student has an assigned seat
-            const myExamSeats = student.examSeats || [];
+            const myExamSeats = [];
+            (state.data.mixedHallPlans || []).forEach(plan => {
+                const seat = plan.seats.find(s => s.studentId === student.id);
+                if (seat) {
+                    myExamSeats.push({ plan, seat });
+                }
+            });
 
             return `
                 <!-- Top Section: Welcome Banner + Digital Barcode Student ID Card -->
@@ -2881,7 +2840,8 @@
 
                         <div class="my-3 text-center">
                             <h4 class="font-extrabold text-slate-900 text-base">${student.name}</h4>
-                            <p class="text-xs text-slate-500 mt-0.5">الرقم الجامعي الموحد: <strong class="font-mono text-slate-800">${student.barcode}</strong></p>
+                            <p class="text-xs text-slate-500 mt-0.5">البريد: <strong dir="ltr" class="text-slate-800">${escapeHtml(student.email || "غير مسجل")}</strong></p>
+                            <p class="text-xs text-slate-500 mt-0.5">الرمز الجامعي: <strong class="font-mono text-slate-800">${escapeHtml(student.barcode)}</strong></p>
                         </div>
 
                         <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
@@ -3341,47 +3301,6 @@
             renderApp();
         }
 
-        function confirmDeleteRoom(roomId) {
-            if (state.role !== "head") {
-                showToast("حذف القاعات متاح لرئيس القسم فقط", "warning");
-                return;
-            }
-            const room = state.data.rooms.find(item => item.id === roomId);
-            if (!room) {
-                showToast("تعذر العثور على القاعة", "warning");
-                return;
-            }
-            const lectureCount = state.data.lectures.filter(item => item.roomId === roomId).length;
-            const planCount = state.data.mixedHallPlans.filter(item => item.roomId === roomId).length;
-            openModal("تأكيد حذف القاعة", `
-                <div class="space-y-4 text-sm">
-                    <p>هل تريد حذف <strong>${escapeHtml(room.name)}</strong>؟</p>
-                    <p class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-amber-800 text-xs">
-                        ستُزال معها ${lectureCount} محاضرة و${planCount} خطة امتحانية مرتبطة بها.
-                    </p>
-                    <div class="flex justify-end gap-3">
-                        <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">إلغاء</button>
-                        <button onclick="deleteRoom('${escapeHtml(room.id)}')" class="px-5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">حذف القاعة</button>
-                    </div>
-                </div>
-            `);
-        }
-
-        function deleteRoom(roomId) {
-            if (state.role !== "head") {
-                showToast("حذف القاعات متاح لرئيس القسم فقط", "warning");
-                return;
-            }
-            state.data.rooms = state.data.rooms.filter(room => room.id !== roomId);
-            state.data.lectures = state.data.lectures.filter(lecture => lecture.roomId !== roomId);
-            state.data.exams = state.data.exams.filter(exam => exam.roomId !== roomId);
-            state.data.mixedHallPlans = state.data.mixedHallPlans.filter(plan => plan.roomId !== roomId);
-            saveState();
-            closeModal();
-            showToast("تم حذف القاعة والجداول والخطط المرتبطة بها", "success");
-            renderApp();
-        }
-
         function openAddRoomModal() {
             openModal("إضافة قاعة دراسية أو مختبر جديد", `
                 <form onsubmit="saveNewRoom(event)" class="space-y-4">
@@ -3431,6 +3350,41 @@
             saveState();
             closeModal();
             showToast("تمت إضافة القاعة بنجاح", "success");
+            renderApp();
+        }
+
+        function confirmDeleteRoom(roomId) {
+            if (state.role !== "head") return showToast("حذف القاعات متاح لرئيس القسم فقط", "warning");
+            const room = state.data.rooms.find(item => item.id === roomId);
+            if (!room) return;
+            openModal("تأكيد حذف القاعة", `
+                <div class="space-y-4 text-sm">
+                    <p>حذف <strong>${escapeHtml(room.name)}</strong> سيزيل محاضراتها وتخصيصاتها الامتحانية ومخططات الجلوس المرتبطة بها. لا يمكن التراجع عن ذلك.</p>
+                    <div class="flex justify-end gap-3">
+                        <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">إلغاء</button>
+                        <button onclick="deleteRoomRecord('${escapeHtml(room.id)}')" class="px-5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">حذف القاعة</button>
+                    </div>
+                </div>
+            `);
+        }
+
+        function deleteRoomRecord(roomId) {
+            if (state.role !== "head") return showToast("حذف القاعات متاح لرئيس القسم فقط", "warning");
+            if (!state.data.rooms.some(room => room.id === roomId)) return;
+            const roomName = getRoomName(roomId);
+            state.data.rooms = state.data.rooms.filter(room => room.id !== roomId);
+            state.data.lectures = state.data.lectures.filter(lecture => lecture.roomId !== roomId);
+            state.data.exams = (state.data.exams || []).map(exam => ({
+                ...exam,
+                allocations: (exam.allocations || []).filter(allocation => allocation.roomId !== roomId)
+            }));
+            state.data.mixedHallPlans = (state.data.mixedHallPlans || []).filter(plan => plan.roomId !== roomId);
+            state.data.attendanceLogs = (state.data.attendanceLogs || []).map(log => log.roomId === roomId
+                ? { ...log, roomName, roomId: null }
+                : log);
+            saveState();
+            closeModal();
+            showToast("تم حذف القاعة وإزالة التخصيصات المرتبطة بها", "success");
             renderApp();
         }
 
@@ -3625,6 +3579,7 @@
                                     <th class="p-4 font-bold">التخصص الدقيق</th>
                                     <th class="p-4 font-bold text-center">المحاضرات الأسبوعية</th>
                                     <th class="p-4 font-bold text-center">المراقبات الامتحانية</th>
+                                    ${state.role === "head" ? '<th class="p-4 font-bold no-print">إجراءات</th>' : ""}
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-200 text-sm">
@@ -3642,6 +3597,13 @@
                                             <td class="p-4 text-center">
                                                 <span class="px-3 py-1 rounded-full text-xs font-bold bg-purple-50 text-purple-700">${invCount} / ${f.maxInvigilations}</span>
                                             </td>
+                                            ${state.role === "head" ? `
+                                                <td class="p-4 no-print">
+                                                    <button onclick="confirmDeleteFaculty('${escapeHtml(f.id)}')" class="text-rose-600 hover:text-rose-800 text-xs font-bold">
+                                                        <i class="fa-solid fa-trash ml-1"></i> حذف
+                                                    </button>
+                                                </td>
+                                            ` : ""}
                                         </tr>
                                     `;
                                 }).join("")}
@@ -3650,6 +3612,44 @@
                     </div>
                 </div>
             `;
+        }
+
+        function confirmDeleteFaculty(facultyId) {
+            if (state.role !== "head") return showToast("حذف التدريسيين متاح لرئيس القسم فقط", "warning");
+            const faculty = state.data.faculty.find(item => item.id === facultyId);
+            if (!faculty) return;
+            openModal("تأكيد حذف التدريسي", `
+                <div class="space-y-4 text-sm">
+                    <p>هل تريد حذف <strong>${escapeHtml(faculty.name)}</strong>؟ ستُحذف محاضراته من الجدول وتُزال تكليفاته كمراقب من الامتحانات ومخططات القاعات.</p>
+                    <div class="flex justify-end gap-3">
+                        <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">إلغاء</button>
+                        <button onclick="deleteFacultyRecord('${escapeHtml(faculty.id)}')" class="px-5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">حذف التدريسي</button>
+                    </div>
+                </div>
+            `);
+        }
+
+        function deleteFacultyRecord(facultyId) {
+            if (state.role !== "head") return showToast("حذف التدريسيين متاح لرئيس القسم فقط", "warning");
+            if (!state.data.faculty.some(item => item.id === facultyId)) return;
+            state.data.faculty = state.data.faculty.filter(item => item.id !== facultyId);
+            state.data.lectures = state.data.lectures.filter(lecture => lecture.facultyId !== facultyId);
+            state.data.exams = (state.data.exams || []).map(exam => ({
+                ...exam,
+                allocations: (exam.allocations || []).map(allocation => ({
+                    ...allocation,
+                    primaryInvigilatorId: allocation.primaryInvigilatorId === facultyId ? null : allocation.primaryInvigilatorId,
+                    secondaryInvigilatorId: allocation.secondaryInvigilatorId === facultyId ? null : allocation.secondaryInvigilatorId
+                }))
+            }));
+            (state.data.mixedHallPlans || []).forEach(plan => {
+                if (plan.primaryInvigilatorId === facultyId) plan.primaryInvigilatorId = null;
+                if (plan.secondaryInvigilatorId === facultyId) plan.secondaryInvigilatorId = null;
+            });
+            saveState();
+            closeModal();
+            showToast("تم حذف التدريسي وإزالة ارتباطاته", "success");
+            renderApp();
         }
 
         function openAddFacultyModal() {
@@ -3807,7 +3807,7 @@
 <script type="module">
 import {initializeApp,deleteApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,doc,getDoc,setDoc,onSnapshot,collection,getDocs,serverTimestamp,writeBatch,addDoc,updateDoc,query,where} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,doc,getDoc,setDoc,onSnapshot,collection,getDocs,serverTimestamp,writeBatch,addDoc,updateDoc,deleteDoc,query,where} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 
 const cfg=window.FIREBASE_CONFIG;
@@ -3819,8 +3819,7 @@ const ERR={"auth/invalid-credential":"البريد أو كلمة المرور غ
 const errAr=e=>ERR[e.code]||e.message||"حدث خطأ";
 const msg=(t,good)=>{const m=$("auth-msg");m.textContent=t;m.className="text-sm mt-3 text-center "+(good?"text-emerald-600":"text-rose-600")};
 
-let app,auth,db,functionsApi,me=null,unsub=null,last="",lastPublic="",timer=null,ready=false,studentViewsReady=false,publicInitialized=false;
-let unsubRequests=null,unsubObjections=null,unsubReads=null,unsubStudentView=null,unsubStaffViews=null;
+let app,auth,db,functions,me=null,unsub=null,last="",timer=null,ready=false,unsubRequests=null,unsubObjections=null,unsubReads=null;
 const FB=window.FB={};
 
 FB.start=()=>{
@@ -3828,7 +3827,7 @@ FB.start=()=>{
     $("auth-screen").classList.add("hidden");switchRole("head");
     showToast("وضع تجريبي: لم تُضبط إعدادات Firebase في أعلى الملف (FIREBASE_CONFIG)","warning");return;
   }
-  app=initializeApp(cfg);auth=getAuth(app);db=getFirestore(app);functionsApi=getFunctions(app);
+  app=initializeApp(cfg);auth=getAuth(app);db=getFirestore(app);functions=getFunctions(app,"us-central1");
   onAuthStateChanged(auth,async u=>{
     if(!u){cleanup();return;}
     try{
@@ -3857,16 +3856,7 @@ function enter(){
   $("auth-screen").classList.add("hidden");
   $("a-pass").value="";msg("");
   $("role-switcher").parentElement.classList.add("hidden"); // إخفاء تبديل الصلاحية التجريبي
-  if(me.role==="student"){
-    state.data=blankDepartmentData();
-    state.activeStudentId=me.studentId;
-    state.data.studentRequests=[];
-    state.data.objections=[];
-    state.data.announcementReadIds=[];
-    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.data))}catch(error){console.error("تعذر تنظيف النسخة المحلية",error)}
-  }else{
-    state.data.students=[];
-  }
+  if(me.role==="student")state.activeStudentId=me.studentId;
   switchRole(me.role);
   $("student-sidebar-filter").classList.add("hidden");
   ["btn-logout","btn-users"].forEach(i=>$(i)&&$(i).remove());
@@ -3877,169 +3867,30 @@ function enter(){
 }
 function cleanup(){
   if(unsub){unsub();unsub=null}
-  if(unsubRequests){unsubRequests();unsubRequests=null}
-  if(unsubObjections){unsubObjections();unsubObjections=null}
-  if(unsubReads){unsubReads();unsubReads=null}
-  if(unsubStudentView){unsubStudentView();unsubStudentView=null}
-  if(unsubStaffViews){unsubStaffViews();unsubStaffViews=null}
-  me=null;ready=false;last="";lastPublic="";
-  studentViewsReady=false;publicInitialized=false;
+  me=null;ready=false;last="";
   ["btn-logout","btn-users"].forEach(i=>$(i)&&$(i).remove());
   $("auth-screen").classList.remove("hidden");
 }
-function blankDepartmentData(){
-  const data=JSON.parse(JSON.stringify(state.data));
-  [
-    "faculty","rooms","students","lectures","exams","mixedHallPlans","attendanceLogs",
-    "announcements","objections","studentRequests","announcementReadIds"
-  ].forEach(key=>{if(Array.isArray(data[key]))data[key]=[]});
-  data.approved=false;
-  return data;
-}
 function subscribe(){
-  state.data.studentRequests=[];
-  state.data.announcementReadIds=[];
-  subscribeStudentCollections();
-  const departmentDocument=me.role==="student"?"public":"main";
-  unsub=onSnapshot(doc(db,"dept",departmentDocument),s=>{
+  unsub=onSnapshot(doc(db,"dept","main"),s=>{
     if(!s.exists()){
-    if(me.role==="head"){
-      state.data=blankDepartmentData();
-      ready=true;
-      try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.data))}catch(error){console.error("تعذر تهيئة النسخة المحلية",error)}
-      FB.push();
-    }else showToast("لم تُهيّأ بيانات القسم بعد. اطلب من رئيس القسم الدخول أولًا.","warning");
+      if(me.role==="head"){ready=true;FB.push()}else showToast("لم تُهيّأ بيانات القسم بعد. اطلب من رئيس القسم الدخول أولًا.","warning");
       return;
     }
     ready=true;
     const j=s.data().json;if(j===last)return;last=j;
-    const currentRequests=state.data.studentRequests||[];
-    const currentReadIds=state.data.announcementReadIds||[];
     state.data=JSON.parse(j);
-    const collegeNameChanged=normalizeCollegeName(state.data);
-    const deptObjections=state.data.objections||[];
-    state.data.objections=me.role==="student"?[]:deptObjections;
-    const requestMap=new Map((state.data.studentRequests||[]).map(item=>[item.id,item]));
-    currentRequests.forEach(item=>requestMap.set(item.id,item));
-    state.data.studentRequests=[...requestMap.values()];
-    state.data.announcementReadIds=currentReadIds;
     try{localStorage.setItem(STORAGE_KEY,j)}catch(e){}
-    if(collegeNameChanged){
-      try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.data))}catch(error){console.error("تعذر تحديث النسخة المحلية",error)}
-      FB.push();
-    }
-    if(me.role==="student"){
-      state.data.students=[];
-      state.data.attendanceLogs=[];
-      state.data.mixedHallPlans=[];
-      state.activeStudentId=me.studentId;
-    }else if(me.role==="head"&&!studentViewsReady){
-      studentViewsReady=true;
-      initializeLegacyStudentViews(state.data.students).catch(error=>
-        showToast("تعذر ترحيل ملفات الطلبة: "+errAr(error),"warning")
-      );
-    }
-    if(me.role==="head"&&!publicInitialized){
-      publicInitialized=true;
-      getDoc(doc(db,"dept","public")).then(publicDoc=>{
-        const expected=publicDepartmentJson(state.data);
-        lastPublic=publicDoc.exists()?publicDoc.data().json:"";
-        if(!publicDoc.exists()||lastPublic!==expected)FB.push();
-      }).catch(error=>showToast("تعذر تهيئة عرض بيانات الطلبة: "+errAr(error),"warning"));
-    }
+    if(me.role==="student")state.activeStudentId=me.studentId;
     renderApp();
-  },e=>showToast("تعذّر قراءة بيانات القسم: "+errAr(e),"warning"));
-}
-function subscribeStudentCollections(){
-  const requestsRef=collection(db,"studentRequests");
-  const objectionsRef=collection(db,"objections");
-  const requestsQuery=me.role==="student"
-    ? query(requestsRef,where("studentId","==",me.studentId))
-    : requestsRef;
-  const objectionsQuery=me.role==="student"
-    ? query(objectionsRef,where("studentId","==",me.studentId))
-    : objectionsRef;
-
-  if(me.role==="student"){
-    unsubStudentView=onSnapshot(doc(db,"studentViews",me.studentId),snapshot=>{
-      if(!snapshot.exists()){
-        showToast("لم يُعثر على سجل الطالب. راجع رئيس القسم.", "warning");
-        return;
-      }
-      const student=snapshot.data();
-      me.studentName=student.name;
-      me.studentBarcode=student.barcode;
-      me.studentStage=student.stage;
-      me.studentGroup=student.group;
-      state.data.students=[student];
-      state.activeStudentId=student.id;
-      renderApp();
-    },error=>showToast("تعذر تحميل بيانات الطالب: "+errAr(error),"warning"));
-  }else{
-    unsubStaffViews=onSnapshot(collection(db,"studentViews"),snapshot=>{
-      state.data.students=snapshot.docs.map(item=>item.data());
-      renderApp();
-    },error=>showToast("تعذر قراءة سجل الطلبة: "+errAr(error),"warning"));
-  }
-
-  unsubRequests=onSnapshot(requestsQuery,snapshot=>{
-    const collectionRows=snapshot.docs.map(item=>({id:item.id,collectionManaged:true,...item.data()}));
-    const collectionIds=new Set(collectionRows.map(item=>item.id));
-    const legacyRows=(state.data.studentRequests||[]).filter(item=>!item.collectionManaged&&!collectionIds.has(item.id));
-    state.data.studentRequests=[...collectionRows,...legacyRows];
-    renderApp();
-  },error=>showToast("تعذرت قراءة طلبات الطلبة: "+errAr(error),"warning"));
-
-  unsubObjections=onSnapshot(objectionsQuery,snapshot=>{
-    const collectionRows=snapshot.docs.map(item=>({id:item.id,collectionManaged:true,...item.data()}));
-    const collectionIds=new Set(collectionRows.map(item=>item.id));
-    const legacyRows=(state.data.objections||[]).filter(item=>!collectionIds.has(item.id));
-    state.data.objections=[...collectionRows,...legacyRows];
-    renderApp();
-  },error=>showToast("تعذرت قراءة الاعتراضات: "+errAr(error),"warning"));
-
-  unsubReads=onSnapshot(collection(db,"users",me.uid,"announcementReads"),snapshot=>{
-    state.data.announcementReadIds=snapshot.docs.map(item=>item.id);
-    updateUnreadAnnouncementsBadge();
-    if(state.activeTab==="announcements")renderApp();
-  },error=>showToast("تعذرت قراءة سجل الاطلاع: "+errAr(error),"warning"));
-}
-function departmentJson(data){
-  const payload=JSON.parse(JSON.stringify(data));
-  payload.students=[];
-  delete payload.announcementReadIds;
-  payload.studentRequests=(payload.studentRequests||[]).filter(item=>!item.collectionManaged);
-  payload.objections=(payload.objections||[]).filter(item=>!item.collectionManaged).map(item=>{
-    const clean={...item};
-    delete clean.collectionManaged;
-    return clean;
-  });
-  return JSON.stringify(payload);
-}
-function publicDepartmentJson(data){
-  const payload=JSON.parse(JSON.stringify(data));
-  payload.students=[];
-  payload.objections=[];
-  payload.studentRequests=[];
-  payload.announcementReadIds=[];
-  payload.attendanceLogs=[];
-  payload.mixedHallPlans=(payload.mixedHallPlans||[]).map(plan=>({...plan,seats:[]}));
-  return JSON.stringify(payload);
+  },e=>showToast("تعذّر قراءة البيانات: "+errAr(e),"warning"));
 }
 FB.push=()=>{
-  if(!ok||!me||!ready||!["head","coordinator"].includes(me.role))return;
+  if(!ok||!me||!ready)return;
   clearTimeout(timer);
   timer=setTimeout(async()=>{
-    const j=departmentJson(state.data),publicJson=publicDepartmentJson(state.data);
-    if(j===last&&publicJson===lastPublic)return;
-    try{
-      const batch=writeBatch(db);
-      batch.set(doc(db,"dept","main"),{json:j,by:me.uid,updatedAt:serverTimestamp()});
-      batch.set(doc(db,"dept","public"),{json:publicJson,by:me.uid,updatedAt:serverTimestamp()});
-      await batch.commit();
-      last=j;lastPublic=publicJson;
-      await publishStudentViews(state.data.students||[]);
-    }
+    const j=JSON.stringify(state.data);if(j===last)return;last=j;
+    try{await setDoc(doc(db,"dept","main"),{json:j,by:me.uid,updatedAt:serverTimestamp()})}
     catch(e){showToast("تعذّرت المزامنة: "+errAr(e),"warning")}
   },600);
 };
@@ -4052,14 +3903,14 @@ FB.users=async()=>{
     const rows=s.docs.map(d=>{const u=d.data();return `<tr class="border-b border-slate-100"><td class="py-2">${esc(u.name)}</td><td dir="ltr" class="text-xs">${esc(u.email)}</td><td>${ROLE_AR[u.role]||esc(u.role)}</td></tr>`}).join("");
     openModal("إدارة الحسابات",`<table class="w-full text-sm mb-4 text-right"><tr class="text-slate-500"><th>الاسم</th><th>البريد</th><th>الصلاحية</th></tr>${rows}</table>
       <div class="grid gap-2"><input id="nu-name" class="${inp}" placeholder="الاسم الكامل"><input id="nu-mail" class="${inp}" dir="ltr" placeholder="البريد الإلكتروني"><input id="nu-pass" type="password" class="${inp}" dir="ltr" placeholder="كلمة مرور مؤقتة (6 أحرف+)">
-      <input id="nu-role" type="hidden" value="coordinator">
+      <select id="nu-role" class="${inp}"><option value="coordinator">مقرر القسم</option><option value="head">رئيس القسم</option></select>
       <button onclick="FB.addUser()" class="py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">إنشاء الحساب</button></div>
-      <p class="text-xs text-slate-500 mt-2">حسابات الطلبة تنشأ من صفحة «إدارة الطلبة والحسابات». حساب رئيس القسم لا يُنشأ من هذه الواجهة.</p>`);
+      <p class="text-xs text-slate-500 mt-2">حسابات الطلبة ينشئونها بأنفسهم من شاشة الدخول باستخدام رقم الطالب.</p>`);
   }catch(e){showToast(errAr(e),"warning")}
 };
 FB.addUser=async()=>{
   const name=$("nu-name").value.trim(),em=$("nu-mail").value.trim(),pw=$("nu-pass").value,role=$("nu-role").value;
-  if(!name||!em||pw.length<6||role!=="coordinator")return showToast("أدخل اسماً وبريداً وكلمة مرور صالحة","warning");
+  if(!name||!em||pw.length<6)return showToast("أكمل الاسم والبريد وكلمة مرور من 6 أحرف","warning");
   const sec=initializeApp(cfg,"sec"+Date.now()); // تطبيق ثانوي كي لا يُسجَّل خروج الرئيس
   try{
     const sa=getAuth(sec),c=await createUserWithEmailAndPassword(sa,em,pw);
@@ -4070,84 +3921,13 @@ FB.addUser=async()=>{
 };
 
 FB.identity=()=>me?{uid:me.uid,name:me.name}:null;
-FB.isLive=()=>ok&&!!me;
 
-FB.updateStudent=async student=>{
-  if(!me||me.role!=="head"||!functionsApi)throw new Error("تعديل بيانات الطلبة متاح لرئيس القسم عبر Firebase فقط");
-  const updateStudent=httpsCallable(functionsApi,"updateStudent");
-  await updateStudent(student);
-};
-
-FB.deleteStudent=async studentId=>{
-  if(!me||me.role!=="head"||!functionsApi)throw new Error("حذف حسابات الطلبة متاح لرئيس القسم عبر Firebase فقط");
-  const deleteStudent=httpsCallable(functionsApi,"deleteStudent");
-  await deleteStudent({studentId});
-};
-
-FB.createStudentRequest=async({type,details})=>{
-  if(!me||me.role!=="student")throw new Error("يجب تسجيل الدخول بحساب طالب لإرسال الطلب");
-  if(!["clearance","continuity"].includes(type))throw new Error("نوع الطلب غير صالح");
-  const result=await addDoc(collection(db,"studentRequests"),{
-    studentId:me.studentId,type,details,signatures:{},createdAt:serverTimestamp()
-  });
-  return result.id;
-};
-
-FB.signStudentRequest=async(requestId)=>{
-  if(!me||!["head","coordinator"].includes(me.role))throw new Error("التوقيع متاح لرئيس القسم والمقرر فقط");
-  await updateDoc(doc(db,"studentRequests",requestId),{
-    [`signatures.${me.role}`]:{uid:me.uid,name:me.name,at:serverTimestamp()}
-  });
-};
-
-FB.createObjection=async({type,subject,details})=>{
-  if(!me||me.role!=="student")throw new Error("يجب تسجيل الدخول بحساب طالب لإرسال الاعتراض");
-  const result=await addDoc(collection(db,"objections"),{
-    studentId:me.studentId,type,subject,details,status:"pending",adminReply:"",createdAt:serverTimestamp()
-  });
-  return result.id;
-};
-
-FB.resolveObjection=async(objectionId,status,adminReply)=>{
-  if(!me||!["head","coordinator"].includes(me.role))throw new Error("ليس لديك صلاحية معالجة الاعتراض");
-  await updateDoc(doc(db,"objections",objectionId),{
-    status,adminReply,resolvedBy:me.uid,resolvedAt:serverTimestamp()
-  });
-};
-
-FB.markAnnouncementRead=async(announcementId)=>{
-  if(!me)throw new Error("سجّل الدخول أولاً");
-  await setDoc(doc(db,"users",me.uid,"announcementReads",announcementId),{
-    announcementId,readAt:serverTimestamp()
-  });
-};
-
-async function publishStudentViews(studentList){
-  if(!me||!["head","coordinator"].includes(me.role))throw new Error("تحديث ملفات الطلبة متاح للموظفين المخولين فقط");
-  const linkedUsers=studentList.filter(student=>student.accountUid);
-  for(let offset=0;offset<linkedUsers.length;offset+=450){
-    const batch=writeBatch(db);
-    linkedUsers.slice(offset,offset+450).forEach(student=>{
-      const examSeats=(state.data.mixedHallPlans||[]).flatMap(plan=>{
-        const seat=(plan.seats||[]).find(item=>item.studentId===student.id);
-        return seat?[{
-          plan:{date:plan.date,time:plan.time,roomId:plan.roomId},
-          seat:{seatNumber:seat.seatNumber,subject:seat.subject}
-        }]:[];
-      });
-      batch.set(doc(db,"studentViews",student.id),{
-        id:student.id,accountUid:student.accountUid,barcode:student.barcode,name:student.name,
-        email:student.email||"",department:student.department||"علوم الحاسوب",
-        stage:String(student.stage),group:String(student.group),examSeats
-      });
-    });
-    await batch.commit();
-  }
-}
-
-FB.addStudentAccount=async({name,email,department,stage,group,password})=>{
+FB.addStudentAccount=async({name,email,stage,group,department,password})=>{
   if(!ok||!me||me.role!=="head")throw new Error("هذه العملية متاحة لرئيس القسم المسجل عبر Firebase فقط");
-  if(!name||!email||!department||password.length<6)throw new Error("أكمل بيانات الطالب والبريد الإلكتروني والقسم");
+  if(!name||!email||typeof password!=="string"||password.length<8||password.length>128||
+    !/[A-Za-z]/.test(password)||!/[0-9]/.test(password)){
+    throw new Error("أكمل البيانات واستخدم كلمة مرور من 8 أحرف على الأقل مع حرف ورقم");
+  }
 
   const year=new Date().getFullYear();
   let suffix=String(Date.now()%100000).padStart(5,"0");
@@ -4167,18 +3947,10 @@ FB.addStudentAccount=async({name,email,department,stage,group,password})=>{
     nextData.students.push(student);
     const batch=writeBatch(db);
     batch.set(doc(db,"users",credential.user.uid),{
-      name,role:"student",studentId:student.id,email,department,createdAt:serverTimestamp()
-    });
-    batch.set(doc(db,"studentViews",student.id),{
-      id:student.id,accountUid:credential.user.uid,barcode:student.barcode,name:student.name,
-      email:student.email,department:student.department,
-      stage:String(student.stage),group:String(student.group),examSeats:[]
+      name,role:"student",studentId:student.id,email,createdAt:serverTimestamp()
     });
     batch.set(doc(db,"dept","main"),{
-      json:departmentJson(nextData),by:me.uid,updatedAt:serverTimestamp()
-    });
-    batch.set(doc(db,"dept","public"),{
-      json:publicDepartmentJson(nextData),by:me.uid,updatedAt:serverTimestamp()
+      json:JSON.stringify(nextData),by:me.uid,updatedAt:serverTimestamp()
     });
     await batch.commit();
     committed=true;
@@ -4192,74 +3964,45 @@ FB.addStudentAccount=async({name,email,department,stage,group,password})=>{
     try{await deleteApp(sec)}catch(cleanupError){console.error("تعذر إغلاق تطبيق Firebase المؤقت",cleanupError)}
   }
   state.data=nextData;
-  last=departmentJson(nextData);lastPublic=publicDepartmentJson(nextData);
+  last=JSON.stringify(nextData);
   try{localStorage.setItem(STORAGE_KEY,last)}catch(storageError){console.error("تعذر تحديث النسخة المحلية",storageError)}
   renderApp();
   return {...student,email};
 };
 
-async function initializeLegacyStudentViews(legacyStudents){
-  if(!me||me.role!=="head")return;
-  const [users,views]=await Promise.all([
-    getDocs(collection(db,"users")),
-    getDocs(collection(db,"studentViews"))
-  ]);
-  const accountByStudentId=new Map(users.docs
-    .filter(user=>user.data().role==="student"&&user.data().studentId)
-    .map(user=>[user.data().studentId,{uid:user.id,email:user.data().email||"",department:user.data().department||"علوم الحاسوب"}]));
-  const studentById=new Map((legacyStudents||[]).map(student=>[student.id,student]));
-  views.docs.forEach(item=>studentById.set(item.id,{...item.data(),id:item.id}));
-  const linkedStudents=[...studentById.values()].map(student=>{
-    const account=accountByStudentId.get(student.id);
-    const accountUid=student.accountUid||account?.uid;
-    return accountUid?{
-      ...student,accountUid,
-      email:student.email||account?.email||"",
-      department:student.department||account?.department||"علوم الحاسوب"
-    }:student;
-  }).filter(student=>student.accountUid);
-  state.data.students=linkedStudents;
-  if(linkedStudents.length)await publishStudentViews(linkedStudents);
-  FB.push();
-}
-
 FB.clearStudentProfiles=async()=>{
   if(!ok)return;
   if(!me||me.role!=="head")throw new Error("تصفير سجلات الحسابات متاح لرئيس القسم فقط");
-  const [users,requests,objections]=await Promise.all([
-    getDocs(collection(db,"users")),
-    getDocs(collection(db,"studentRequests")),
-    getDocs(collection(db,"objections"))
-  ]);
+  const users=await getDocs(collection(db,"users"));
   const studentProfiles=users.docs.filter(user=>user.data().role==="student");
-  const studentReceipts=await Promise.all(studentProfiles.map(user=>
-    getDocs(collection(db,"users",user.id,"announcementReads"))
-  ));
-  const [studentViews,legacyDepartment]=await Promise.all([
-    getDocs(collection(db,"studentViews")),
-    getDoc(doc(db,"dept","main"))
-  ]);
-  if(legacyDepartment.exists()){
-    const deptData=JSON.parse(legacyDepartment.data().json);
-    deptData.students=[];
-    deptData.objections=[];
-    deptData.studentRequests=[];
-    await setDoc(doc(db,"dept","main"),{
-      json:departmentJson(deptData),by:me.uid,updatedAt:serverTimestamp()
-    });
-    last=departmentJson(deptData);
-  }
-  const removals=[
-    ...studentProfiles.map(user=>user.ref),
-    ...studentReceipts.flatMap(snapshot=>snapshot.docs.map(item=>item.ref)),
-    ...requests.docs.map(item=>item.ref),
-    ...objections.docs.map(item=>item.ref),
-    ...studentViews.docs.map(item=>item.ref)
-  ];
-  for(let start=0;start<removals.length;start+=450){
+  for(let start=0;start<studentProfiles.length;start+=450){
     const batch=writeBatch(db);
-    removals.slice(start,start+450).forEach(reference=>batch.delete(reference));
+    studentProfiles.slice(start,start+450).forEach(user=>batch.delete(user.ref));
     await batch.commit();
+  }
+};
+
+FB.updateStudentProfile=async(student,updated)=>{
+  if(!ok)return;
+  if(!me||me.role!=="head")throw new Error("تعديل بيانات الطلبة متاح لرئيس القسم المسجل فقط");
+  if(student.accountUid){
+    await updateDoc(doc(db,"users",student.accountUid),{name:updated.name,email:updated.email});
+  }
+};
+
+FB.removeStudentProfile=async student=>{
+  if(!ok)return;
+  if(!me||me.role!=="head")throw new Error("حذف سجلات الطلبة متاح لرئيس القسم المسجل فقط");
+  if(student.accountUid)await deleteDoc(doc(db,"users",student.accountUid));
+};
+
+FB.setStudentPassword=async(studentId,password)=>{
+  if(!ok||!me||me.role!=="head")throw new Error("هذه العملية متاحة لرئيس القسم المسجل عبر Firebase فقط");
+  const setPassword=httpsCallable(functions,"setStudentPassword");
+  try{
+    await setPassword({studentId,password});
+  }catch(error){
+    throw new Error(ERR[error.code]||error.message||"تعذر تحديث كلمة المرور");
   }
 };
 </script>
